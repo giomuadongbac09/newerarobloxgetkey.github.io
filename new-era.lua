@@ -7,9 +7,9 @@
 local CONFIG = {
     -- ==== SỬA 2 DÒNG NÀY SAU KHI UP FILE LÊN GITHUB ====
     -- 1) link RAW của file hub (raw.githubusercontent.com/...)
-    HUB_URL = "https://raw.githubusercontent.com/TEN_GITHUB/TEN_REPO/main/hub.lua",
+    HUB_URL = "https://raw.githubusercontent.com/giomuadongbac09/newerarobloxgetkey.github.io/main/hub.lua",
     -- 2) link trang lấy key (github.io hoặc host của bạn)
-    WEB     = "https://TEN_GITHUB.github.io/TEN_REPO/getkey.html",
+    WEB     = "https://giomuadongbac09.github.io/newerarobloxgetkey.github.io/getkey.html",
 
     -- ==== giữ nguyên ====
     GATEWAY   = "https://gtraffic.io/st",
