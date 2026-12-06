@@ -17,7 +17,7 @@ local CONFIG = {
     TTL       = 2592000,          -- key sống 30 ngày (key không đổi nên dán lại là dùng tiếp)
     STATE     = "ne_state.txt",
     BRAND     = "NEW ERA",
-    VERSION   = "v1.1",
+    VERSION   = "v1.3",
 }
 
 --==========================================================
@@ -26,52 +26,53 @@ local CONFIG = {
 local SKIN = {
     ENABLED = true,
 
-    -- ===== BẢNG MÀU: giao diện TRẮNG =====
-    -- Muốn đổi tông chỉ sửa mấy dòng này.
+    -- ===== BẢNG MÀU: nền sáng, chữ đậm =====
     THEME = {
-        bg     = Color3.fromRGB(255, 255, 255),  -- nền chính
-        panel  = Color3.fromRGB(246, 247, 250),  -- khung / sidebar
-        card   = Color3.fromRGB(255, 255, 255),  -- từng dòng chức năng
-        stroke = Color3.fromRGB(228, 230, 236),  -- viền mảnh
-        text   = Color3.fromRGB(17, 24, 39),     -- chữ chính
-        dim    = Color3.fromRGB(122, 128, 142),  -- chữ phụ
-        accent = Color3.fromRGB(255, 200, 61),   -- vàng nhấn (ô tích / tab đang mở)
+        bg        = Color3.fromRGB(255, 255, 255),   -- nền cửa sổ
+        panel     = Color3.fromRGB(246, 247, 250),   -- sidebar
+        card      = Color3.fromRGB(250, 251, 253),   -- từng dòng
+        stroke    = Color3.fromRGB(226, 229, 236),   -- viền mảnh
+        text      = Color3.fromRGB(17, 24, 39),      -- chữ chính
+        dim       = Color3.fromRGB(108, 115, 130),   -- chữ phụ
+        accent    = Color3.fromRGB(255, 200, 61),    -- vàng nhấn
+        tabActive = Color3.fromRGB(255, 246, 222),   -- nền tab đang chọn
+        iconDark  = Color3.fromRGB(46, 52, 64),      -- icon sáng -> icon đậm
     },
-    CORNER    = 8,                        -- bo góc
-    FONT_MAIN = Enum.Font.Gotham,
-    FONT_BOLD = Enum.Font.GothamBold,
+    CORNER = 8,
 
-    -- ===== ẢNH VUÔNG KHI MỞ MENU -> ảnh con mèo =====
-    -- QUAN TRỌNG: Roblox KHÔNG cho ImageLabel load ảnh từ link http, chỉ nhận
-    -- ID ảnh của Roblox (rbxassetid). Nên phải up ảnh lên Roblox rồi dán ID:
-    --   1) createroblox.com -> Development Items -> Decals -> Upload ne-icon.png
-    --   2) Mở decal vừa tạo, copy dãy số trên link (…/library/1234567890/…)
-    --   3) Dán số đó vào ICON_ID dưới đây (0 = tắt, giữ ảnh gốc của hub)
-    ICON_ID  = 0,                  -- ví dụ: 1234567890
-    ICON_URL = "",                 -- để trống; chỉ dùng khi chạy executor cho phép link ngoài
-    ICON_MIN = 24,   -- ảnh vuông nhỏ hơn (ô tích, icon search) thì không đụng
+    -- ===== BỐ CỤC: thanh chức năng bên trái =====
+    LAYOUT = {
+        W       = 158,   -- độ rộng sidebar
+        TAB_H   = 34,    -- chiều cao 1 mục
+        TAB_GAP = 6,
+        GAP     = 10,    -- khoảng cách sidebar <-> nội dung
+    },
+
+    -- ===== ẢNH VUÔNG KHI MỞ MENU =====
+    -- Roblox chỉ nhận ID ảnh (rbxassetid), không nhận link http.
+    -- Up ảnh lên Roblox -> Decals -> dán ID vào đây (0 = giữ ảnh gốc của hub)
+    ICON_ID  = 0,
+    ICON_URL = "",
+    ICON_MIN = 24,
     ICON_MAX = 140,
 
-    -- Thay chữ: cụm nào chứa mấy từ dưới đây -> BRAND_TEXT
+    -- Thay chữ thương hiệu
     REPLACE_WORDS = {
         "vinh yeager", "vinhyeager", "vinh", "yeager", "yeager hub",
         "vy hub", "vyhub", "vinh hub",
     },
     BRAND_TEXT = "NEW ERA",
 
-    -- Ẩn hẳn khỏi menu: dấu vết bản gốc + mục thừa
-    -- (chỉ ẩn dòng trong danh sách và nút bấm; tiêu đề thì đổi tên, không ẩn)
+    -- Ẩn hẳn khỏi menu
     HIDE_WORDS = {
         "vinh", "yeager", "vy hub", "vyhub",
         "discord", "youtube", "tiktok", "telegram",
         "credit", "changelog", "update log", "key system",
         "special thanks", "thanks to", "donate", "buy me",
     },
-
-    -- Ẩn thêm đúng tên dòng (khớp gần đúng, không phân biệt hoa thường)
     HIDE_ROWS = {},
 
-    -- Bật = in ra console toàn bộ chữ trong menu (để biết cần ẩn thêm gì)
+    -- Bật = ghi danh sách UI ra ne_ui_tree.txt (để chỉnh layout chính xác)
     DUMP = false,
 }
 
@@ -261,7 +262,7 @@ local function keyValid()
 end
 
 --==========================================================
--- Lớp đổi giao diện hub
+-- Lớp đổi giao diện hub (v3: sidebar trái + nền sáng, dễ đọc)
 --==========================================================
 local function iReplace(s, word, rep)
     local lower, w = s:lower(), word:lower()
@@ -280,6 +281,9 @@ local function iReplace(s, word, rep)
 end
 
 local T = SKIN.THEME
+local L = SKIN.LAYOUT
+local iconSrc
+local collectTabs
 
 local skinned    = setmetatable({}, { __mode = "k" })
 local hiddenObjs = setmetatable({}, { __mode = "k" })
@@ -287,7 +291,11 @@ local labelWatch = setmetatable({}, { __mode = "k" })
 local iconDone   = setmetatable({}, { __mode = "k" })
 local colorWatch = setmetatable({}, { __mode = "k" })
 local remapping  = setmetatable({}, { __mode = "k" })
+local layoutDone = setmetatable({}, { __mode = "k" })
+local shiftInfo  = setmetatable({}, { __mode = "k" })
+local ourObjs    = setmetatable({}, { __mode = "k" })
 local dumpDone   = false
+local suppressHook = false
 
 local function lum(c) return 0.299 * c.R + 0.587 * c.G + 0.114 * c.B end
 local function chro(c) return math.max(c.R, c.G, c.B) - math.min(c.R, c.G, c.B) end
@@ -298,53 +306,52 @@ local function isA(obj, cls)
     return false
 end
 
--- nền tối -> trắng, nền màu mè -> vàng nhấn
+local function isOurs(obj)
+    local o, i = obj, 0
+    while o and i < 8 do
+        if ourObjs[o] then return true end
+        local ok, n = pcall(function() return o.Name end)
+        if ok and n == "NECore" then return true end
+        o = o.Parent
+        i = i + 1
+    end
+    return false
+end
+
+--== bảng màu: nền tối -> sáng, chữ sáng -> đậm ==
 local function mapBg(c)
     local l, s = lum(c), chro(c)
-    if s > 0.22 and l > 0.18 and l < 0.92 then return T.accent end
-    if l < 0.06 then return T.bg end
-    if l < 0.15 then return T.panel end
-    if l < 0.60 then return T.card end
-    if l > 0.94 then return T.bg end
+    if s > 0.16 and l > 0.25 and l < 0.85 then return c end        -- giữ màu nhấn (vàng/đỏ/xanh)
+    if l < 0.18 then return T.bg end                                -- nền tối -> trắng
+    if l < 0.45 then return T.panel end                             -- nền xám đậm -> xám nhạt
+    if l < 0.75 then return T.card end
+    if l > 0.96 then return T.bg end
     return T.panel
 end
 
--- chữ sáng trên nền tối -> chữ đậm; chữ xám mờ -> xám nhạt
 local function mapText(c)
     local l, s = lum(c), chro(c)
-    if s > 0.30 and l > 0.40 then return T.text end
-    if l >= 0.78 then return T.text end
+    if s > 0.18 and l > 0.20 then return c end                       -- chữ màu (đang chọn) giữ nguyên
+    if l >= 0.52 then return T.text end
     if l >= 0.28 then return T.dim end
     return T.text
 end
 
--- icon: icon sáng (trắng/xám) trên nền tối -> icon đậm cho nền trắng
 local function mapTint(c)
-    local l, s = lum(c), chro(c)
-    if s > 0.35 then return c end
-    if l > 0.55 then return T.text end
+    local l = lum(c)
+    if l > 0.75 then return T.iconDark end
     return c
 end
 
--- gradient tối -> gradient sáng nhẹ (giữ nhịp màu, bỏ tông tối)
 local function themeGradient(g)
-    local ok, seq = pcall(function() return g.Color end)
-    if not ok or not seq then return end
-    local ok2, keys = pcall(function() return seq.Keypoints end)
-    if not ok2 or not keys or #keys < 2 then return end
-    local out = {}
-    for i = 1, #keys do
-        local k = keys[i]
-        local l = lum(k.Color)
-        local c = T.bg
-        if l < 0.35 then
-            c = (i == 1) and T.panel or T.bg
-        elseif l < 0.75 then
-            c = T.card
-        end
-        out[i] = ColorSequenceKeypoint.new(k.Time, c)
+    local ok, cs = pcall(function() return g.Color end)
+    if not ok or not cs then return end
+    local kps = cs.Keypoints
+    local nk = {}
+    for i, k in ipairs(kps) do
+        nk[i] = ColorSequenceKeypoint.new(k.Time, mapBg(k.Color))
     end
-    pcall(function() g.Color = ColorSequence.new(out) end)
+    if #nk >= 2 then pcall(function() g.Color = ColorSequence.new(nk) end) end
     pcall(function() g.Transparency = NumberSequence.new(0) end)
 end
 
@@ -359,132 +366,420 @@ local function insideScroll(obj, depth)
 end
 
 local function addCorner(obj, radius)
-    local okc, c = pcall(function() return obj:FindFirstChildOfClass("UICorner") end)
-    local u = UDim.new(0, math.max(radius or 0, 0))
-    if okc and c then
-        pcall(function() c.CornerRadius = u end)
-        return
-    end
-    local ok, nc = pcall(Instance.new, "UICorner")
-    if ok and nc then
+    local ok, c = pcall(function() return obj:FindFirstChildOfClass("UICorner") end)
+    if ok and c then
         pcall(function()
-            nc.CornerRadius = u
-            nc.Parent = obj
+            if radius and radius > 0 then c.CornerRadius = UDim.new(0, radius) end
         end)
+        return c
     end
+    local cc = Instance.new("UICorner")
+    cc.CornerRadius = UDim.new(0, radius or 8)
+    cc.Parent = obj
+    if not ourObjs[obj] then ourObjs[cc] = true end
+    return cc
 end
 
-local function addStroke(obj)
-    local oks, s = pcall(function() return obj:FindFirstChildOfClass("UIStroke") end)
-    if oks and s then
-        pcall(function()
-            s.Color = T.stroke
-            s.Thickness = 1
-            s.Transparency = 0
-        end)
-        return
+local function addStroke(obj, col, th)
+    local ok, s = pcall(function() return obj:FindFirstChild("NEStroke") end)
+    if ok and s then
+        pcall(function() s.Color = col or T.stroke; s.Thickness = th or 1 end)
+        return s
     end
-    local ok, ns = pcall(Instance.new, "UIStroke")
-    if ok and ns then
-        pcall(function()
-            ns.Color = T.stroke
-            ns.Thickness = 1
-            ns.Parent = obj
-        end)
-    end
+    local st = Instance.new("UIStroke")
+    st.Name = "NEStroke"
+    st.Color = col or T.stroke
+    st.Thickness = th or 1
+    st.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+    st.Parent = obj
+    ourObjs[st] = true
+    return st
 end
 
-local function isOurs(obj)
-    local p, i = obj, 0
-    while p and i < 8 do
-        local ok, n = pcall(function() return p.Name end)
-        if ok and n == "NECore" then return true end
-        p = p.Parent
-        i = i + 1
-    end
-    return false
+local function textOf(obj)
+    local ok, t = pcall(function() return obj.Text end)
+    if ok and type(t) == "string" then return t end
+    return ""
 end
 
-local function themeOne(obj)
-    if not SKIN.ENABLED or skinned[obj] or isOurs(obj) then return end
-    if not isA(obj, "GuiObject") then return end
-    skinned[obj] = true
+local function absSize(obj)
+    local ok, s = pcall(function() return obj.AbsoluteSize end)
+    if ok and s then return s.X, s.Y end
+    return 0, 0
+end
 
-    local w, h = 0, 0
-    pcall(function()
-        local s = obj.AbsoluteSize
-        w, h = s.X, s.Y
+local function absPos(obj)
+    local ok, s = pcall(function() return obj.AbsolutePosition end)
+    if ok and s then return s.X, s.Y end
+    return 0, 0
+end
+
+--== 索敌: tìm cửa sổ chính của hub ==
+local function collectGuis()
+    local roots = {}
+    local ok, cg = pcall(function() return game:GetService("CoreGui") end)
+    if ok and cg then table.insert(roots, cg) end
+    local plr = Players.LocalPlayer
+    if plr then
+        local ok2, pg = pcall(function() return plr:FindFirstChild("PlayerGui") end)
+        if ok2 and pg then table.insert(roots, pg) end
+    end
+    return roots
+end
+
+local knownMain = nil
+
+local function findMain()
+    if knownMain then
+        local okp, par = pcall(function() return knownMain.Parent end)
+        if okp and par then return knownMain end
+        knownMain = nil
+    end
+    local best, bestArea = nil, 0
+    for _, root in ipairs(collectGuis()) do
+        local ok, kids = pcall(function() return root:GetChildren() end)
+        if ok then
+            for _, sg in ipairs(kids) do
+                if isA(sg, "ScreenGui") and not isOurs(sg) then
+                    local okd, desc = pcall(function() return sg:GetDescendants() end)
+                    if okd then
+                        for _, d in ipairs(desc) do
+                            if isA(d, "GuiObject") and not isOurs(d) then
+                                local w, h = absSize(d)
+                                local area = w * h
+                                local okv, vis = pcall(function() return d.Visible end)
+                                if area >= 40000 and area > bestArea and vis ~= false then
+                                    local okt, tr = pcall(function() return d.BackgroundTransparency end)
+                                    if okt and tr ~= nil and tr < 0.95 then
+                                        local tabs = collectTabs(d)
+                                        if tabs and #tabs >= 2 then
+                                            best, bestArea = d, area
+                                        end
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    if best then knownMain = best end
+    return best
+end
+
+--== tìm nhóm nút tab ==
+collectTabs = function(main)
+    if not main then return nil end
+    local ok, desc = pcall(function() return main:GetDescendants() end)
+    if not ok then return nil end
+
+    local groups = {}
+    for _, d in ipairs(desc) do
+        if isA(d, "TextButton") and not isOurs(d) then
+            local txt = textOf(d)
+            local w, h = absSize(d)
+            if txt ~= "" and #txt <= 40 and h >= 14 and h <= 62 and w >= 40 then
+                local p = d.Parent
+                local key = p
+                if key then
+                    groups[key] = groups[key] or {}
+                    table.insert(groups[key], d)
+                end
+            end
+        end
+    end
+
+    local best, bestN
+    for _, list in pairs(groups) do
+        if #list >= 2 and (not bestN or #list > bestN) then
+            best, bestN = list, #list
+        end
+    end
+    if not best then return nil end
+
+    table.sort(best, function(a, b)
+        local ax, ay = absPos(a)
+        local bx, by = absPos(b)
+        if math.abs(ay - by) > 8 then return ay < by end
+        return ax < bx
     end)
+    return best, best[1].Parent
+end
 
-    -- nền + viền
+--== style 1 tab cho sidebar ==
+local function styleTab(btn, active)
+    if not btn then return end
     pcall(function()
-        local tr = obj.BackgroundTransparency
-        if tr < 0.98 then
-            obj.BackgroundColor3 = mapBg(obj.BackgroundColor3)
-            obj.BorderSizePixel = 0
-            if tr < 0.5 and not isA(obj, "ScrollingFrame") then
-                if w == 0 or (w >= 20 and h >= 14) then addStroke(obj) end
+        remapping[btn] = true
+        btn.BackgroundTransparency = active and 0 or 1
+        btn.BackgroundColor3 = active and T.tabActive or T.panel
+        btn.TextColor3 = active and T.text or T.dim
+        btn.TextXAlignment = Enum.TextXAlignment.Left
+        btn.AutoButtonColor = false
+        btn.BorderSizePixel = 0
+        local w, h = absSize(btn)
+        btn.Size = UDim2.new(1, -8, 0, L.TAB_H)
+        btn.Position = UDim2.new(0, 0, 0, 0)
+        btn.ZIndex = 6
+        remapping[btn] = nil
+    end)
+    addCorner(btn, 6)
+    -- padding trái cho chữ
+    pcall(function()
+        local pad = btn:FindFirstChild("NEPad")
+        if not pad then
+            pad = Instance.new("UIPadding")
+            pad.Name = "NEPad"
+            pad.PaddingLeft = UDim.new(0, 12)
+            pad.Parent = btn
+            ourObjs[pad] = true
+        end
+    end)
+    -- thanh vàng bên trái khi đang chọn
+    pcall(function()
+        local bar = btn:FindFirstChild("NEbar")
+        if not bar then
+            bar = Instance.new("Frame")
+            bar.Name = "NEbar"
+            bar.Size = UDim2.new(0, 3, 0, 16)
+            bar.Position = UDim2.new(0, 0, 0.5, -8)
+            bar.BackgroundColor3 = T.accent
+            bar.BorderSizePixel = 0
+            bar.Parent = btn
+            ourObjs[bar] = true
+            addCorner(bar, 2)
+        end
+        bar.Visible = active and true or false
+    end)
+    -- bỏ nền/viền lạ hub tự thêm
+    pcall(function()
+        local st = btn:FindFirstChild("NEStroke")
+        if st then st:Destroy() end
+    end)
+end
+
+local function setActiveTab(list, activeBtn)
+    for _, b in ipairs(list) do
+        styleTab(b, b == activeBtn)
+    end
+end
+
+--== dựng sidebar + dời vùng nội dung sang phải ==
+local function buildLayoutInner(main)
+    if L.SIDEBAR == false then return end
+    if not main or layoutDone[main] then return end
+    local tabs, tabsParent = collectTabs(main)
+    if not tabs or #tabs < 2 then return end
+
+    local mainX, mainY = absPos(main)
+    local mainW, mainH = absSize(main)
+    local firstX, firstY = absPos(tabs[1])
+    local tw, th = absSize(tabs[1])
+
+    local relY = math.max(0, firstY - mainY)
+    local W = L.W
+    if mainW > 0 and mainW < (W + 260) then W = math.max(96, math.floor(mainW * 0.30)) end
+
+    -- nền cửa sổ
+    pcall(function()
+        main.BackgroundColor3 = T.bg
+        main.BorderSizePixel = 0
+    end)
+    addCorner(main, 10)
+    addStroke(main, T.stroke, 1)
+
+    -- dọn trang trí của thanh tab gốc (gạch chân, nền thanh)
+    if tabsParent and tabsParent ~= main then
+        pcall(function()
+            for _, c in ipairs(tabsParent:GetChildren()) do
+                if not (isA(c, "TextButton") or isA(c, "ImageButton")) and not isOurs(c) then
+                    local w2, h2 = absSize(c)
+                    if h2 > 0 and h2 <= (th + 20) and w2 >= tw * 0.8 then
+                        c.Visible = false
+                    end
+                end
+            end
+            tabsParent.BackgroundTransparency = 1
+        end)
+    end
+
+    -- ẩn tiêu đề cũ nằm trong vùng sidebar
+    pcall(function()
+        for _, c in ipairs(main:GetChildren()) do
+            if c ~= tabsParent and not isOurs(c) and isA(c, "TextLabel") then
+                local cx, cy = absPos(c)
+                if (cx - mainX) < W and (cy - mainY) < (relY + 4) then
+                    c.Visible = false
+                end
             end
         end
     end)
 
-    -- bo góc
+    -- frame sidebar
+    local side = Instance.new("Frame")
+    side.Name = "NECore"
+    ourObjs[side] = true
+    side.BackgroundColor3 = T.panel
+    side.BorderSizePixel = 0
+    side.Position = UDim2.new(0, 0, 0, 0)
+    side.Size = UDim2.new(0, W, 1, 0)
+    side.ZIndex = 5
+    side.Parent = main
+    addCorner(side, 0)
+
+    -- brand trong sidebar
+    local brandY = 14
+    local src = iconSrc()
+    if src then
+        local ic = Instance.new("ImageLabel")
+        ic.Name = "NEicon"
+        ourObjs[ic] = true
+        ic.BackgroundTransparency = 1
+        ic.Image = src
+        ic.ScaleType = Enum.ScaleType.Crop
+        ic.Size = UDim2.new(0, 34, 0, 34)
+        ic.Position = UDim2.new(0, 14, 0, 12)
+        ic.ZIndex = 6
+        ic.Parent = side
+        addCorner(ic, 8)
+        brandY = 16
+    end
+
+    local head = Instance.new("TextLabel")
+    head.Name = "NEbrand"
+    ourObjs[head] = true
+    head.BackgroundTransparency = 1
+    head.Text = SKIN.BRAND_TEXT
+    head.Font = Enum.Font.GothamBold
+    head.TextSize = 15
+    head.TextColor3 = T.text
+    head.TextXAlignment = Enum.TextXAlignment.Left
+    head.Size = UDim2.new(1, -28, 0, 22)
+    head.Position = src and UDim2.new(0, 56, 0, brandY) or UDim2.new(0, 14, 0, brandY)
+    head.ZIndex = 6
+    head.Parent = side
+
+    local holder = Instance.new("Frame")
+    holder.Name = "NEtabs"
+    ourObjs[holder] = true
+    holder.BackgroundTransparency = 1
+    holder.Position = UDim2.new(0, 0, 0, src and 60 or 50)
+    holder.Size = UDim2.new(1, 0, 1, -(src and 68 or 58))
+    holder.ZIndex = 6
+    holder.Parent = side
+
+    local lay = Instance.new("UIListLayout")
+    lay.Padding = UDim.new(0, L.TAB_GAP)
+    lay.SortOrder = Enum.SortOrder.LayoutOrder
+    lay.HorizontalAlignment = Enum.HorizontalAlignment.Center
+    lay.Parent = holder
+    ourObjs[lay] = true
+
+    local active = tabs[1]
+    local function refresh()
+        for _, b in ipairs(tabs) do styleTab(b, b == active) end
+    end
+    for i, btn in ipairs(tabs) do
+        btn.Parent = holder
+        btn.LayoutOrder = i
+        pcall(function()
+            btn.Size = UDim2.new(1, -16, 0, L.TAB_H)
+            btn.TextSize = math.min(13, math.max(12, btn.TextSize or 13))
+            btn.TextTruncate = Enum.TextTruncate.AtEnd
+        end)
+        styleTab(btn, btn == active)
+        pcall(function()
+            btn.MouseButton1Click:Connect(function()
+                active = btn
+                refresh()
+                spawnFn(function()
+                    for _ = 1, 3 do
+                        waitFn(0.1)
+                        pcall(refresh)
+                    end
+                end)
+            end)
+        end)
+    end
+
+    -- dời nội dung sang phải
+    local content
+    local bestArea = 0
     pcall(function()
-        local r = SKIN.CORNER
-        if w > 0 and h > 0 then r = math.min(r, math.floor(math.min(w, h) / 2)) end
-        if w == 0 or (w >= 12 and h >= 12) then addCorner(obj, r) end
+        for _, c in ipairs(main:GetChildren()) do
+            if c ~= side and not isOurs(c) and c ~= tabsParent then
+                local w2, h2 = absSize(c)
+                local okv, vis = pcall(function() return c.Visible end)
+                if w2 * h2 > bestArea and vis ~= false and h2 > 60 then
+                    bestArea = w2 * h2
+                    content = c
+                end
+            end
+        end
     end)
 
-    -- chữ
-    if isA(obj, "TextLabel") or isA(obj, "TextButton") or isA(obj, "TextBox") then
+    if not content and tabsParent and tabsParent ~= main then content = tabsParent end
+    if content then
         pcall(function()
-            obj.TextColor3 = mapText(obj.TextColor3)
-            obj.TextStrokeTransparency = 1
+            local cx, cy = absPos(content)
+            local cw, ch = absSize(content)
+            local relX = math.max(0, cx - mainX)
+            local relCY = math.max(0, cy - mainY)
+            local info = {
+                obj = content,
+                px = relX + W + L.GAP,
+                sx = -(relX + W + L.GAP * 2),
+                py = relCY,
+                sy = -relCY - L.GAP,
+            }
+            shiftInfo[main] = info
+            content.Position = UDim2.new(0, info.px, 0, info.py)
+            content.Size = UDim2.new(1, info.sx, 1, info.sy)
         end)
-        pcall(function()
-            local n = ""
-            local okn, v = pcall(function() return obj.Font.Name end)
-            if okn and type(v) == "string" then n = v end
-            if n:find("Bold") or n:find("Black") then
-                obj.Font = SKIN.FONT_BOLD
-            else
-                obj.Font = SKIN.FONT_MAIN
+    end
+
+    -- kéo cửa sổ bằng sidebar (vì tiêu đề cũ đã ẩn)
+    pcall(function()
+        local dragging, startPos, startInput = false, nil, nil
+        side.InputBegan:Connect(function(input)
+            local t = input.UserInputType
+            if t == Enum.UserInputType.MouseButton1 or t == Enum.UserInputType.Touch then
+                dragging = true
+                startInput = input.Position
+                startPos = main.Position
+                input.Changed:Connect(function()
+                    if input.UserInputState == Enum.UserInputState.End then dragging = false end
+                end)
             end
         end)
-    end
-
-    if isA(obj, "TextBox") then
-        pcall(function() obj.PlaceholderColor3 = T.dim end)
-    end
-
-    if isA(obj, "ScrollingFrame") then
-        pcall(function()
-            obj.ScrollBarImageColor3 = T.stroke
-            obj.ScrollBarThickness = 4
-            obj.BorderSizePixel = 0
+        UserInputService.InputChanged:Connect(function(input)
+            if not dragging then return end
+            local t = input.UserInputType
+            if t == Enum.UserInputType.MouseMovement or t == Enum.UserInputType.Touch then
+                local d = input.Position - startInput
+                main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X,
+                                          startPos.Y.Scale, startPos.Y.Offset + d.Y)
+            end
         end)
-    end
+    end)
 
-    -- icon/ảnh đơn sắc: sáng -> đậm (nếu không sẽ trắng xoá trên nền trắng)
-    if isA(obj, "ImageLabel") or isA(obj, "ImageButton") then
-        pcall(function() obj.ImageColor3 = mapTint(obj.ImageColor3) end)
-    end
-
-    -- gradient: bỏ tông tối, đổi sang sáng nhẹ
-    local okg, g = pcall(function() return obj:FindFirstChildOfClass("UIGradient") end)
-    if okg and g then themeGradient(g) end
+    layoutDone[main] = true
 end
 
---==== ẩn mục thừa / đổi tên thương hiệu ====
+local function buildLayout(main)
+    suppressHook = true
+    local ok, err = pcall(buildLayoutInner, main)
+    suppressHook = false
+    if not ok and SKIN.DEBUG then print("[NE] layout: " .. tostring(err)) end
+end
+
+--== ẩn mục thừa / đổi tên thương hiệu ==
 local function hideNode(node)
-    if hiddenObjs[node] then return end
+    if not node or hiddenObjs[node] then return end
     hiddenObjs[node] = true
     pcall(function() node.Visible = false end)
-    pcall(function()
-        if isA(node, "GuiObject") then
-            node.Size = UDim2.new(0, 0, 0, 0)
-        end
-    end)
+    pcall(function() node.Size = UDim2.new(0, 0, 0, 0) end)
 end
 
 local function hideTarget(obj)
@@ -495,7 +790,8 @@ local function hideTarget(obj)
         if isA(p, "ScrollingFrame") then break end
         local hh, kids = 0, 0
         pcall(function()
-            hh = node.AbsoluteSize.Y
+            local _, h = absSize(node)
+            hh = h
             kids = #node:GetChildren()
         end)
         if hh > 90 or kids >= 4 then break end
@@ -510,45 +806,30 @@ end
 
 local function applyLabel(obj)
     if not SKIN.ENABLED then return end
-    local ok, txt = pcall(function() return obj.Text end)
-    if not ok or type(txt) ~= "string" or txt == "" then return end
-
+    local txt = textOf(obj)
+    if txt == "" then return end
     local lower = txt:lower()
     local canHide = isA(obj, "TextButton") or isA(obj, "ImageButton") or insideScroll(obj, 6)
-
     if canHide then
         for _, w in ipairs(SKIN.HIDE_WORDS) do
-            if lower:find(w, 1, true) then
-                hideNode(hideTarget(obj))
-                return
-            end
+            if lower:find(w, 1, true) then hideNode(hideTarget(obj)); return end
         end
         for _, w in ipairs(SKIN.HIDE_ROWS) do
-            if lower == w:lower() or lower:find(w:lower(), 1, true) then
-                hideNode(hideTarget(obj))
-                return
-            end
+            if lower == w:lower() or lower:find(w:lower(), 1, true) then hideNode(hideTarget(obj)); return end
         end
     end
-
     local new = txt
     for _, w in ipairs(SKIN.REPLACE_WORDS) do
         new = iReplace(new, w, SKIN.BRAND_TEXT)
     end
-    if new ~= txt then
-        pcall(function() obj.Text = new end)
-    end
+    if new ~= txt then pcall(function() obj.Text = new end) end
 end
 
---==== ảnh vuông lúc mở menu -> icon riêng ====
-local function iconSrc()
+--== ảnh vuông lúc mở menu -> icon riêng ==
+iconSrc = function()
     local id = tonumber(SKIN.ICON_ID)
-    if id and id > 0 then
-        return "rbxassetid://" .. tostring(math.floor(id))
-    end
-    if type(SKIN.ICON_URL) == "string" and SKIN.ICON_URL ~= "" then
-        return SKIN.ICON_URL
-    end
+    if id and id > 0 then return "rbxassetid://" .. tostring(math.floor(id)) end
+    if type(SKIN.ICON_URL) == "string" and SKIN.ICON_URL ~= "" then return SKIN.ICON_URL end
     return nil
 end
 
@@ -562,29 +843,72 @@ local function applyIcon(obj)
     local hits = iconDone[obj] or 0
     if hits >= 6 then return end
     if insideScroll(obj, 3) then return end
-    local s
-    local ok2 = pcall(function() s = obj.AbsoluteSize end)
-    if not ok2 or not s then return end
-    local m = math.max(s.X, s.Y)
+    local w, h = absSize(obj)
+    local m = math.max(w, h)
     if m < SKIN.ICON_MIN or m > SKIN.ICON_MAX then return end
-    if math.abs(s.X - s.Y) > m * 0.22 then return end
+    if math.abs(w - h) > m * 0.22 then return end
     iconDone[obj] = hits + 1
     pcall(function()
         obj.Image = src
         obj.ScaleType = Enum.ScaleType.Crop
         obj.ImageTransparency = 0
         obj.ImageColor3 = Color3.fromRGB(255, 255, 255)
-        obj.BackgroundColor3 = T.bg
     end)
 end
 
--- hub đổi màu sau khi dựng UI (tab, toggle, hover) -> map lại ngay, không để lọt tông tối
+--== đổi màu 1 đối tượng ==
+local function themeOne(obj)
+    if not SKIN.ENABLED or skinned[obj] or isOurs(obj) then return end
+    if not isA(obj, "GuiObject") then return end
+    skinned[obj] = true
+    local w, h = absSize(obj)
+
+    pcall(function()
+        local tr = obj.BackgroundTransparency
+        if tr ~= nil and tr < 0.98 then
+            obj.BackgroundColor3 = mapBg(obj.BackgroundColor3)
+            obj.BorderSizePixel = 0
+        end
+    end)
+
+    if isA(obj, "TextLabel") or isA(obj, "TextButton") or isA(obj, "TextBox") then
+        pcall(function()
+            obj.TextColor3 = mapText(obj.TextColor3)
+            obj.TextStrokeTransparency = 1
+        end)
+        if isA(obj, "TextBox") then
+            pcall(function() obj.PlaceholderColor3 = T.dim end)
+        end
+    end
+
+    if isA(obj, "ScrollingFrame") then
+        pcall(function()
+            obj.ScrollBarImageColor3 = T.stroke
+            obj.ScrollBarThickness = 4
+            obj.BorderSizePixel = 0
+        end)
+    end
+
+    if isA(obj, "ImageLabel") or isA(obj, "ImageButton") then
+        pcall(function() obj.ImageColor3 = mapTint(obj.ImageColor3) end)
+    end
+
+    local okg, g = pcall(function() return obj:FindFirstChildOfClass("UIGradient") end)
+    if okg and g then themeGradient(g) end
+
+    -- bo góc nhẹ cho khối lớn (không đụng icon nhỏ để tránh vỡ hình)
+    if w >= 24 and h >= 18 and not insideScroll(obj, 1) then
+        addCorner(obj, math.min(SKIN.CORNER, math.floor(math.min(w, h) / 2)))
+    end
+end
+
+-- hub tự đổi màu sau khi dựng (hover, tab, toggle) -> map lại
 local function watchColors(obj)
     if colorWatch[obj] then return end
     colorWatch[obj] = true
     pcall(function()
         obj:GetPropertyChangedSignal("BackgroundColor3"):Connect(function()
-            if remapping[obj] then return end
+            if remapping[obj] or isOurs(obj) then return end
             remapping[obj] = true
             pcall(function()
                 if obj.BackgroundTransparency < 0.98 then
@@ -597,7 +921,7 @@ local function watchColors(obj)
     if isA(obj, "TextLabel") or isA(obj, "TextButton") or isA(obj, "TextBox") then
         pcall(function()
             obj:GetPropertyChangedSignal("TextColor3"):Connect(function()
-                if remapping[obj] then return end
+                if remapping[obj] or isOurs(obj) then return end
                 remapping[obj] = true
                 pcall(function() obj.TextColor3 = mapText(obj.TextColor3) end)
                 remapping[obj] = nil
@@ -622,75 +946,104 @@ local function handleOne(obj)
     applyIcon(obj)
 end
 
+--== dump cây UI (để chỉnh layout chính xác) ==
 local function dumpMenu()
     if dumpDone then return end
     dumpDone = true
     local lines = {}
-    local function depthOf(o)
-        local d = 0
-        local p = o.Parent
-        while p and d < 12 do d = d + 1; p = p.Parent end
-        return d
+    local function walk(o, d)
+        if d > 10 then return end
+        local cls = "?"
+        pcall(function() cls = o.ClassName end)
+        local nm = ""
+        pcall(function() nm = tostring(o.Name) end)
+        local w, h = absSize(o)
+        local x, y = absPos(o)
+        local line = string.rep("  ", d) .. cls .. "|" .. nm .. "|" .. math.floor(w) .. "x" .. math.floor(h) ..
+            "|" .. math.floor(x) .. "," .. math.floor(y)
+        if isA(o, "TextLabel") or isA(o, "TextButton") or isA(o, "TextBox") then
+            local t = textOf(o)
+            if t ~= "" then line = line .. "|T=" .. t:gsub("\n", " ") end
+        end
+        table.insert(lines, line)
+        local ok, kids = pcall(function() return o:GetChildren() end)
+        if ok then
+            for _, c in ipairs(kids) do
+                if isA(c, "GuiObject") then walk(c, d + 1) end
+            end
+        end
     end
-    pcall(function()
-        local roots = { game:GetService("CoreGui") }
-        local pg = Players.LocalPlayer and Players.LocalPlayer:FindFirstChild("PlayerGui")
-        if pg then table.insert(roots, pg) end
-        for _, r in ipairs(roots) do
-            for _, c in ipairs(r:GetChildren()) do
-                if c:IsA("ScreenGui") then
-                    for _, d in ipairs(c:GetDescendants()) do
-                        if (d:IsA("TextLabel") or d:IsA("TextButton")) and d.Text ~= "" then
-                            table.insert(lines, string.rep(">", depthOf(d)) .. " " .. d.ClassName .. " | " .. d.Text)
-                        end
+    for _, root in ipairs(collectGuis()) do
+        local ok, kids = pcall(function() return root:GetChildren() end)
+        if ok then
+            for _, sg in ipairs(kids) do
+                if isA(sg, "ScreenGui") and not isOurs(sg) then walk(sg, 0) end
+            end
+        end
+    end
+    local body = table.concat(lines, "\n")
+    print("[NE-DUMP]\n" .. body)
+    local wf = rawget(_G, "writefile")
+    if type(wf) == "function" then pcall(wf, "ne_ui_tree.txt", body) end
+end
+
+local function scanAll()
+    for _, root in ipairs(collectGuis()) do
+        local ok, kids = pcall(function() return root:GetChildren() end)
+        if ok then
+            for _, sg in ipairs(kids) do
+                if isA(sg, "ScreenGui") and not isOurs(sg) then
+                    local okd, desc = pcall(function() return sg:GetDescendants() end)
+                    if okd then
+                        for _, d in ipairs(desc) do handleOne(d) end
                     end
                 end
             end
         end
-    end)
-    for _, l in ipairs(lines) do print("[NE-DUMP] " .. l) end
-    if typeof(writefile) == "function" then
-        pcall(writefile, "ne_ui_dump.txt", table.concat(lines, "\n"))
+    end
+    local main = findMain()
+    if main then
+        pcall(buildLayout, main)
+        local info = shiftInfo[main]
+        if info and info.obj then
+            pcall(function()
+                if info.obj.Position.X.Offset ~= info.px then
+                    info.obj.Position = UDim2.new(0, info.px, 0, info.py)
+                    info.obj.Size = UDim2.new(1, info.sx, 1, info.sy)
+                end
+            end)
+        end
     end
 end
 
 local function startSkin()
     if not SKIN.ENABLED then return end
 
-    -- bắt mọi đối tượng UI tạo mới (kể cả khi hub dựng menu từng bước)
     pcall(function()
-        if type(Instance.new) ~= "function" and typeof(Instance.new) ~= "function" then return end
         local realNew = Instance.new
         Instance.new = function(cls, parent)
             local inst = realNew(cls, parent)
-            pcall(handleOne, inst)
+            if not suppressHook then pcall(handleOne, inst) end
             return inst
         end
     end)
 
     spawnFn(function()
         local t0 = (tick and tick() or os.clock())
+        local tickCount = 0
         while true do
+            tickCount = tickCount + 1
             local elapsed = (tick and tick() or os.clock()) - t0
-            if elapsed > 240 then break end
-            pcall(function()
-                local roots = {}
-                local okc, cg = pcall(function() return game:GetService("CoreGui") end)
-                if okc and cg then table.insert(roots, cg) end
-                local pg = Players.LocalPlayer and Players.LocalPlayer:FindFirstChild("PlayerGui")
-                if pg then table.insert(roots, pg) end
-                for _, r in ipairs(roots) do
-                    for _, child in ipairs(r:GetChildren()) do
-                        if child:IsA("ScreenGui") then
-                            for _, d in ipairs(child:GetDescendants()) do
-                                handleOne(d)
-                            end
-                        end
-                    end
-                end
-            end)
-            if SKIN.DUMP and elapsed > 6 then dumpMenu() end
-            waitFn(elapsed < 60 and 0.35 or 1.2)
+            if elapsed > 300 then break end
+            pcall(scanAll)
+            if SKIN.DUMP and elapsed > 5 and not dumpDone then dumpMenu() end
+            if elapsed < 12 then
+                waitFn(0.25)
+            elseif elapsed < 60 then
+                waitFn(1.2)
+            else
+                waitFn(3)
+            end
         end
     end)
 end
