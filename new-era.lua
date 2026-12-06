@@ -17,7 +17,7 @@ local CONFIG = {
     TTL       = 2592000,          -- key sống 30 ngày (key không đổi nên dán lại là dùng tiếp)
     STATE     = "ne_state.txt",
     BRAND     = "NEW ERA",
-    VERSION   = "v1.3",
+    VERSION   = "v1.4",
 }
 
 --==========================================================
@@ -41,6 +41,7 @@ local SKIN = {
     CORNER = 8,
 
     -- ===== BỐ CỤC: thanh chức năng bên trái =====
+    SIDEBAR = true,
     LAYOUT = {
         W       = 158,   -- độ rộng sidebar
         TAB_H   = 34,    -- chiều cao 1 mục
@@ -74,6 +75,9 @@ local SKIN = {
 
     -- Bật = ghi danh sách UI ra ne_ui_tree.txt (để chỉnh layout chính xác)
     DUMP = false,
+
+    -- Bật = in log ra console executor (dùng khi cần soi lỗi bố cục)
+    DEBUG = false,
 }
 
 --==========================================================
@@ -294,6 +298,9 @@ local remapping  = setmetatable({}, { __mode = "k" })
 local layoutDone = setmetatable({}, { __mode = "k" })
 local shiftInfo  = setmetatable({}, { __mode = "k" })
 local ourObjs    = setmetatable({}, { __mode = "k" })
+local keeper     = setmetatable({}, { __mode = "k" })   -- vật của hub, ta chỉ "mượn" chỗ
+local shiftList  = setmetatable({}, { __mode = "k" })
+local refreshMap = setmetatable({}, { __mode = "k" })
 local dumpDone   = false
 local suppressHook = false
 
@@ -307,11 +314,12 @@ local function isA(obj, cls)
 end
 
 local function isOurs(obj)
+    if keeper[obj] then return false end
     local o, i = obj, 0
-    while o and i < 8 do
+    while o and i < 10 do
         if ourObjs[o] then return true end
         local ok, n = pcall(function() return o.Name end)
-        if ok and n == "NECore" then return true end
+        if ok and (n == "NEPane" or n == "NEtabs") then return true end
         o = o.Parent
         i = i + 1
     end
@@ -402,6 +410,26 @@ local function textOf(obj)
     return ""
 end
 
+-- lấy chữ của một đối tượng, kể cả khi chữ nằm trong TextLabel con
+local function labelOf(obj)
+    local t = textOf(obj)
+    t = t:gsub("^%s+", ""):gsub("%s+$", "")
+    if t ~= "" then return t end
+    local ok, kids = pcall(function() return obj:GetChildren() end)
+    if ok then
+        for _, c in ipairs(kids) do
+            if isA(c, "TextLabel") or isA(c, "TextButton") then
+                local ok2, v = pcall(function() return c.Text end)
+                if ok2 and type(v) == "string" then
+                    local s = v:gsub("^%s+", ""):gsub("%s+$", "")
+                    if s ~= "" then return s end
+                end
+            end
+        end
+    end
+    return ""
+end
+
 local function absSize(obj)
     local ok, s = pcall(function() return obj.AbsoluteSize end)
     if ok and s then return s.X, s.Y end
@@ -414,7 +442,17 @@ local function absPos(obj)
     return 0, 0
 end
 
---== 索敌: tìm cửa sổ chính của hub ==
+local function isShown(o)
+    local p, i = o, 0
+    while p and i < 10 do
+        local ok, v = pcall(function() return p.Visible end)
+        if ok and v == false then return false end
+        p = p.Parent
+        i = i + 1
+    end
+    return true
+end
+
 local function collectGuis()
     local roots = {}
     local ok, cg = pcall(function() return game:GetService("CoreGui") end)
@@ -427,36 +465,69 @@ local function collectGuis()
     return roots
 end
 
-local knownMain = nil
+--== DÒ MENU: tìm một HÀNG nút có chữ (thanh tab) trong toàn bộ GUI ==
+local function scanTabRow()
+    local bestList, bestParent, bestScore = nil, nil, 0
 
-local function findMain()
-    if knownMain then
-        local okp, par = pcall(function() return knownMain.Parent end)
-        if okp and par then return knownMain end
-        knownMain = nil
-    end
-    local best, bestArea = nil, 0
-    for _, root in ipairs(collectGuis()) do
-        local ok, kids = pcall(function() return root:GetChildren() end)
-        if ok then
-            for _, sg in ipairs(kids) do
-                if isA(sg, "ScreenGui") and not isOurs(sg) then
-                    local okd, desc = pcall(function() return sg:GetDescendants() end)
-                    if okd then
-                        for _, d in ipairs(desc) do
-                            if isA(d, "GuiObject") and not isOurs(d) then
-                                local w, h = absSize(d)
-                                local area = w * h
-                                local okv, vis = pcall(function() return d.Visible end)
-                                if area >= 40000 and area > bestArea and vis ~= false then
-                                    local okt, tr = pcall(function() return d.BackgroundTransparency end)
-                                    if okt and tr ~= nil and tr < 0.95 then
-                                        local tabs = collectTabs(d)
-                                        if tabs and #tabs >= 2 then
-                                            best, bestArea = d, area
-                                        end
-                                    end
-                                end
+    -- items: {o=, label=, x=, y=, w=, h=, cls=}
+    local function consider(items)
+        -- gom theo parent
+        local byParent = {}
+        for _, it in ipairs(items) do
+            local p = it.o.Parent
+            if p then
+                byParent[p] = byParent[p] or {}
+                table.insert(byParent[p], it)
+            end
+        end
+
+        for p, list in pairs(byParent) do
+            if #list >= 3 then
+                -- gom theo dòng ngang bên trong parent
+                table.sort(list, function(a, b)
+                    if math.abs(a.y - b.y) > 12 then return a.y < b.y end
+                    return a.x < b.x
+                end)
+                local rows = {}
+                for _, it in ipairs(list) do
+                    local hit = false
+                    for _, r in ipairs(rows) do
+                        if math.abs(it.y - r.y) <= 16 then
+                            table.insert(r.list, it)
+                            r.y = (r.y * (#r.list - 1) + it.y) / #r.list
+                            hit = true
+                            break
+                        end
+                    end
+                    if not hit then table.insert(rows, { y = it.y, list = { it } }) end
+                end
+
+                for _, r in ipairs(rows) do
+                    if #r.list >= 3 then
+                        local sw, sh = 0, 0
+                        for _, it in ipairs(r.list) do sw = sw + it.w; sh = sh + it.h end
+                        sw, sh = sw / #r.list, sh / #r.list
+
+                        local same, labels, btnCount = true, {}, 0
+                        for _, it in ipairs(r.list) do
+                            if math.abs(it.w - sw) > sw * 0.30 or math.abs(it.h - sh) > sh * 0.30 then
+                                same = false
+                                break
+                            end
+                            if it.cls ~= "Frame" then btnCount = btnCount + 1 end
+                            labels[it.label] = true
+                        end
+                        -- mỗi mục phải là một chữ khác nhau (tránh nhặt nhầm 1 hàng toggle giống nhau)
+                        local uniq = 0
+                        for _ in pairs(labels) do uniq = uniq + 1 end
+
+                        if same and uniq >= math.max(3, math.floor(#r.list * 0.7)) then
+                            -- nút thật được ưu tiên hơn Frame
+                            local score = #r.list * 10 + btnCount
+                            if score > bestScore then
+                                bestScore = score
+                                bestList = r.list
+                                bestParent = p
                             end
                         end
                     end
@@ -464,50 +535,129 @@ local function findMain()
             end
         end
     end
-    if best then knownMain = best end
-    return best
-end
 
---== tìm nhóm nút tab ==
-collectTabs = function(main)
-    if not main then return nil end
-    local ok, desc = pcall(function() return main:GetDescendants() end)
-    if not ok then return nil end
-
-    local groups = {}
-    for _, d in ipairs(desc) do
-        if isA(d, "TextButton") and not isOurs(d) then
-            local txt = textOf(d)
-            local w, h = absSize(d)
-            if txt ~= "" and #txt <= 40 and h >= 14 and h <= 62 and w >= 40 then
-                local p = d.Parent
-                local key = p
-                if key then
-                    groups[key] = groups[key] or {}
-                    table.insert(groups[key], d)
+    for _, root in ipairs(collectGuis()) do
+        local ok, kids = pcall(function() return root:GetChildren() end)
+        if ok then
+            for _, sg in ipairs(kids) do
+                if isA(sg, "ScreenGui") and not isOurs(sg) then
+                    local okd, desc = pcall(function() return sg:GetDescendants() end)
+                    if okd then
+                        local items = {}
+                        for _, d in ipairs(desc) do
+                            if not isOurs(d) then
+                                local cls = nil
+                                pcall(function() cls = d.ClassName end)
+                                if cls == "TextButton" or cls == "ImageButton" or cls == "Frame" then
+                                    local lab = labelOf(d)
+                                    if #lab >= 1 and #lab <= 42 then
+                                        local w, h = absSize(d)
+                                        if w >= 30 and w <= 420 and h >= 14 and h <= 78 then
+                                            local x, y = absPos(d)
+                                            if x > -60 and y > -60 and isShown(d) then
+                                                table.insert(items, {
+                                                    o = d, label = lab, x = x, y = y,
+                                                    w = w, h = h, cls = cls,
+                                                })
+                                            end
+                                        end
+                                    end
+                                end
+                            end
+                        end
+                        if #items >= 3 then
+                            local okc, err = pcall(consider, items)
+                            if not okc and SKIN.DEBUG then print("[NE] scan: " .. tostring(err)) end
+                        end
+                    end
                 end
             end
         end
     end
 
-    local best, bestN
-    for _, list in pairs(groups) do
-        if #list >= 2 and (not bestN or #list > bestN) then
-            best, bestN = list, #list
-        end
-    end
-    if not best then return nil end
-
-    table.sort(best, function(a, b)
+    if not bestList then return nil end
+    local tabs = {}
+    for _, it in ipairs(bestList) do table.insert(tabs, it.o) end
+    table.sort(tabs, function(a, b)
         local ax, ay = absPos(a)
         local bx, by = absPos(b)
-        if math.abs(ay - by) > 8 then return ay < by end
+        if math.abs(ay - by) > 12 then return ay < by end
         return ax < bx
     end)
-    return best, best[1].Parent
+    return tabs, bestParent
 end
 
---== style 1 tab cho sidebar ==
+local knownMain, knownTabs, knownTabsParent
+local warnMiss = false
+
+-- vật còn nằm trong cây GUI thật không (hub có thể đã dựng lại cửa sổ mới)
+local function attached(o)
+    local roots = collectGuis()
+    local p, i = o, 0
+    while p and i < 30 do
+        for _, r in ipairs(roots) do
+            if p == r then return true end
+        end
+        p = p.Parent
+        i = i + 1
+    end
+    return false
+end
+
+--== cửa sổ chính = tổ tiên lớn nhất chứa thanh tab ==
+local function findWindow()
+    -- đã dựng xong rồi thì dùng lại, khỏi quét lại toàn bộ GUI
+    if knownMain and layoutDone[knownMain] then
+        local ok, par = pcall(function() return knownMain.Parent end)
+        local alive = ok and par and isShown(knownMain) and knownTabs and knownTabs[1]
+        if alive then
+            local ok2, p2 = pcall(function() return knownTabs[1].Parent end)
+            alive = ok2 and p2 ~= nil and attached(knownMain)
+        end
+        if alive then
+            return knownMain, knownTabs, knownTabsParent
+        end
+        knownMain, knownTabs, knownTabsParent = nil, nil, nil
+    end
+
+    local tabs, tp = scanTabRow()
+    if not tabs or #tabs < 3 or not tp then
+        if not warnMiss then
+            warnMiss = true
+            print("[NE] chua tim thay thanh tab - menu giu nguyen bo cuc goc")
+        end
+        return nil
+    end
+    local main, bestArea = nil, 0
+    local o, guard = tp, 0
+    while o and guard < 10 do
+        if isA(o, "GuiObject") then
+            local w, h = absSize(o)
+            local area = w * h
+            if h > 70 and area > bestArea then
+                main, bestArea = o, area
+            end
+        end
+        local par = o.Parent
+        if not par then break end
+        if isA(par, "ScreenGui") or isA(par, "CoreGui") then break end
+        o = par
+        guard = guard + 1
+    end
+    if not main then main = tp end
+
+    knownMain, knownTabs, knownTabsParent = main, tabs, tp
+    if SKIN.DEBUG then
+        print(string.format("[NE] window=%s  tabs=%d  parent=%s",
+            tostring(main and main.Name), #tabs, tostring(tp and tp.Name)))
+        local names = {}
+        for i, b in ipairs(tabs) do names[i] = labelOf(b) end
+        print("[NE] tab list: " .. table.concat(names, " | "))
+    end
+    return main, tabs, tp
+end
+
+--== style 1 mục trong sidebar ==
 local function styleTab(btn, active)
     if not btn then return end
     pcall(function()
@@ -516,16 +666,24 @@ local function styleTab(btn, active)
         btn.BackgroundColor3 = active and T.tabActive or T.panel
         btn.TextColor3 = active and T.text or T.dim
         btn.TextXAlignment = Enum.TextXAlignment.Left
+        btn.TextScaled = false
+        btn.TextWrapped = false
         btn.AutoButtonColor = false
         btn.BorderSizePixel = 0
-        local w, h = absSize(btn)
-        btn.Size = UDim2.new(1, -8, 0, L.TAB_H)
-        btn.Position = UDim2.new(0, 0, 0, 0)
-        btn.ZIndex = 6
-        remapping[btn] = nil
+        btn.ZIndex = 12
+    end)
+    pcall(function()
+        local lbl = btn:FindFirstChildOfClass("TextLabel")
+        if lbl then
+            remapping[lbl] = true
+            lbl.TextColor3 = active and T.text or T.dim
+            lbl.TextXAlignment = Enum.TextXAlignment.Left
+            lbl.TextScaled = false
+            lbl.ZIndex = 12
+            remapping[lbl] = nil
+        end
     end)
     addCorner(btn, 6)
-    -- padding trái cho chữ
     pcall(function()
         local pad = btn:FindFirstChild("NEPad")
         if not pad then
@@ -536,7 +694,6 @@ local function styleTab(btn, active)
             ourObjs[pad] = true
         end
     end)
-    -- thanh vàng bên trái khi đang chọn
     pcall(function()
         local bar = btn:FindFirstChild("NEbar")
         if not bar then
@@ -546,42 +703,28 @@ local function styleTab(btn, active)
             bar.Position = UDim2.new(0, 0, 0.5, -8)
             bar.BackgroundColor3 = T.accent
             bar.BorderSizePixel = 0
+            bar.ZIndex = 13
             bar.Parent = btn
             ourObjs[bar] = true
             addCorner(bar, 2)
         end
         bar.Visible = active and true or false
     end)
-    -- bỏ nền/viền lạ hub tự thêm
-    pcall(function()
-        local st = btn:FindFirstChild("NEStroke")
-        if st then st:Destroy() end
-    end)
 end
 
-local function setActiveTab(list, activeBtn)
-    for _, b in ipairs(list) do
-        styleTab(b, b == activeBtn)
-    end
-end
+--== dựng sidebar trái + dời nội dung sang phải ==
+local function buildLayoutInner(main, tabs, tabsParent)
+    if not main or not tabs or #tabs < 3 then return end
+    if layoutDone[main] then return end
 
---== dựng sidebar + dời vùng nội dung sang phải ==
-local function buildLayoutInner(main)
-    if L.SIDEBAR == false then return end
-    if not main or layoutDone[main] then return end
-    local tabs, tabsParent = collectTabs(main)
-    if not tabs or #tabs < 2 then return end
-
-    local mainX, mainY = absPos(main)
     local mainW, mainH = absSize(main)
-    local firstX, firstY = absPos(tabs[1])
     local tw, th = absSize(tabs[1])
 
-    local relY = math.max(0, firstY - mainY)
     local W = L.W
-    if mainW > 0 and mainW < (W + 260) then W = math.max(96, math.floor(mainW * 0.30)) end
+    if mainW > 0 then
+        W = math.floor(math.min(W, math.max(104, mainW * 0.34)))
+    end
 
-    -- nền cửa sổ
     pcall(function()
         main.BackgroundColor3 = T.bg
         main.BorderSizePixel = 0
@@ -589,48 +732,70 @@ local function buildLayoutInner(main)
     addCorner(main, 10)
     addStroke(main, T.stroke, 1)
 
-    -- dọn trang trí của thanh tab gốc (gạch chân, nền thanh)
+    -- dọn trang trí của thanh tab gốc
     if tabsParent and tabsParent ~= main then
         pcall(function()
             for _, c in ipairs(tabsParent:GetChildren()) do
-                if not (isA(c, "TextButton") or isA(c, "ImageButton")) and not isOurs(c) then
+                local isTab = false
+                for _, b in ipairs(tabs) do
+                    if b == c then isTab = true break end
+                end
+                if not isTab and not isOurs(c) then
                     local w2, h2 = absSize(c)
-                    if h2 > 0 and h2 <= (th + 20) and w2 >= tw * 0.8 then
-                        c.Visible = false
+                    if h2 > 0 and h2 <= (th + 24) then
+                        pcall(function() c.Visible = false end)
                     end
                 end
             end
             tabsParent.BackgroundTransparency = 1
+            pcall(function() tabsParent.ClipsDescendants = false end)
         end)
     end
 
     -- ẩn tiêu đề cũ nằm trong vùng sidebar
     pcall(function()
-        for _, c in ipairs(main:GetChildren()) do
-            if c ~= tabsParent and not isOurs(c) and isA(c, "TextLabel") then
-                local cx, cy = absPos(c)
-                if (cx - mainX) < W and (cy - mainY) < (relY + 4) then
-                    c.Visible = false
+        local mainX, mainY = absPos(main)
+        local tabSet = {}
+        for _, b in ipairs(tabs) do tabSet[b] = true end
+        local function dig(node, depth)
+            if depth > 3 then return end
+            local ok, kids = pcall(function() return node:GetChildren() end)
+            if not ok then return end
+            for _, c in ipairs(kids) do
+                if tabSet[c] or isOurs(c) or isA(c, "ScrollingFrame") then
+                    -- bỏ qua thanh tab và ruột danh sách
+                elseif isA(c, "TextLabel") then
+                    local cx, cy = absPos(c)
+                    local w2, h2 = absSize(c)
+                    if (cy - mainY) < (th + 46) and h2 > 0 and h2 < 46 then
+                        if (cx - mainX) < W + 40 and (cx + w2 - mainX) < W + 160 then
+                            pcall(function() c.Visible = false end)
+                        end
+                    end
+                elseif isA(c, "TextButton") or isA(c, "ImageButton") or isA(c, "Frame") then
+                    dig(c, depth + 1)
                 end
             end
         end
+        dig(main, 0)
     end)
 
-    -- frame sidebar
     local side = Instance.new("Frame")
-    side.Name = "NECore"
+    side.Name = "NEPane"
     ourObjs[side] = true
     side.BackgroundColor3 = T.panel
     side.BorderSizePixel = 0
     side.Position = UDim2.new(0, 0, 0, 0)
     side.Size = UDim2.new(0, W, 1, 0)
-    side.ZIndex = 5
+    side.ZIndex = 10
+    side.ClipsDescendants = true
     side.Parent = main
-    addCorner(side, 0)
+    addCorner(side, 10)
+    addStroke(side, T.stroke, 1)
 
-    -- brand trong sidebar
-    local brandY = 14
+    -- brand
     local src = iconSrc()
+    local headTop = 12
     if src then
         local ic = Instance.new("ImageLabel")
         ic.Name = "NEicon"
@@ -638,12 +803,11 @@ local function buildLayoutInner(main)
         ic.BackgroundTransparency = 1
         ic.Image = src
         ic.ScaleType = Enum.ScaleType.Crop
-        ic.Size = UDim2.new(0, 34, 0, 34)
+        ic.Size = UDim2.new(0, 30, 0, 30)
         ic.Position = UDim2.new(0, 14, 0, 12)
-        ic.ZIndex = 6
+        ic.ZIndex = 11
         ic.Parent = side
         addCorner(ic, 8)
-        brandY = 16
     end
 
     local head = Instance.new("TextLabel")
@@ -652,22 +816,44 @@ local function buildLayoutInner(main)
     head.BackgroundTransparency = 1
     head.Text = SKIN.BRAND_TEXT
     head.Font = Enum.Font.GothamBold
-    head.TextSize = 15
+    head.TextSize = 14
     head.TextColor3 = T.text
     head.TextXAlignment = Enum.TextXAlignment.Left
-    head.Size = UDim2.new(1, -28, 0, 22)
-    head.Position = src and UDim2.new(0, 56, 0, brandY) or UDim2.new(0, 14, 0, brandY)
-    head.ZIndex = 6
+    head.Size = UDim2.new(1, -24, 0, 20)
+    head.Position = src and UDim2.new(0, 52, 0, 17) or UDim2.new(0, 14, 0, headTop)
+    head.ZIndex = 11
     head.Parent = side
 
-    local holder = Instance.new("Frame")
+    local line = Instance.new("Frame")
+    line.Name = "NEline"
+    ourObjs[line] = true
+    line.BackgroundColor3 = T.stroke
+    line.BorderSizePixel = 0
+    line.Size = UDim2.new(1, -24, 0, 1)
+    line.Position = UDim2.new(0, 12, 0, 50)
+    line.ZIndex = 11
+    line.Parent = side
+
+    local holder = Instance.new("ScrollingFrame")
     holder.Name = "NEtabs"
     ourObjs[holder] = true
     holder.BackgroundTransparency = 1
-    holder.Position = UDim2.new(0, 0, 0, src and 60 or 50)
-    holder.Size = UDim2.new(1, 0, 1, -(src and 68 or 58))
-    holder.ZIndex = 6
+    holder.BorderSizePixel = 0
+    holder.Position = UDim2.new(0, 0, 0, 58)
+    holder.Size = UDim2.new(1, 0, 1, -66)
+    holder.ZIndex = 11
+    holder.ScrollBarThickness = 3
+    holder.ScrollBarImageColor3 = T.stroke
+    holder.ScrollingDirection = Enum.ScrollingDirection.Y
+    holder.CanvasSize = UDim2.new(0, 0, 0, 0)
+    holder.AutomaticCanvasSize = Enum.AutomaticSize.Y
     holder.Parent = side
+
+    local pad = Instance.new("UIPadding")
+    pad.PaddingLeft = UDim.new(0, 10)
+    pad.PaddingRight = UDim.new(0, 10)
+    ourObjs[pad] = true
+    pad.Parent = holder
 
     local lay = Instance.new("UIListLayout")
     lay.Padding = UDim.new(0, L.TAB_GAP)
@@ -680,13 +866,65 @@ local function buildLayoutInner(main)
     local function refresh()
         for _, b in ipairs(tabs) do styleTab(b, b == active) end
     end
+
+    -- chiều cao mỗi mục: co lại nếu cửa sổ thấp mà nhiều tab
+    local itemH = L.TAB_H
+    if mainH and mainH > 140 then
+        local avail = mainH - 58 - 8
+        local need = #tabs * (L.TAB_H + L.TAB_GAP)
+        if need > avail then
+            itemH = math.max(20, math.floor(avail / #tabs) - L.TAB_GAP)
+        end
+    end
+
+    -- Ưu tiên bê NGUYÊN thanh tab gốc vào sidebar: giữ y nguyên logic click của hub
+    local movedHost = false
+    if tabsParent and tabsParent ~= main and tabsParent ~= holder then
+        movedHost = pcall(function()
+            keeper[tabsParent] = true
+            tabsParent.Parent = holder
+            tabsParent.Position = UDim2.new(0, 0, 0, 0)
+            tabsParent.Size = UDim2.new(1, 0, 1, 0)
+            tabsParent.BackgroundTransparency = 1
+            tabsParent.BorderSizePixel = 0
+            for _, c in ipairs(tabsParent:GetChildren()) do
+                if isA(c, "UIListLayout") or isA(c, "UIGridLayout") or isA(c, "UIPadding") then
+                    pcall(function() c:Destroy() end)
+                end
+            end
+            local l2 = Instance.new("UIListLayout")
+            l2.Padding = UDim.new(0, L.TAB_GAP)
+            l2.SortOrder = Enum.SortOrder.LayoutOrder
+            l2.HorizontalAlignment = Enum.HorizontalAlignment.Center
+            l2.Parent = tabsParent
+            ourObjs[l2] = true
+        end)
+        if not movedHost then
+            keeper[tabsParent] = nil
+            pcall(function() tabsParent.Parent = main end)
+        end
+    end
+
     for i, btn in ipairs(tabs) do
-        btn.Parent = holder
-        btn.LayoutOrder = i
+        keeper[btn] = true
+        if not movedHost then
+            pcall(function() btn.Parent = holder end)
+        end
         pcall(function()
-            btn.Size = UDim2.new(1, -16, 0, L.TAB_H)
-            btn.TextSize = math.min(13, math.max(12, btn.TextSize or 13))
+            btn.LayoutOrder = i
+            btn.Size = UDim2.new(1, -6, 0, itemH)
+            btn.TextSize = math.min(13, math.max(11, itemH - 18))
             btn.TextTruncate = Enum.TextTruncate.AtEnd
+        end)
+        -- nếu là Frame bọc chữ thì chỉnh luôn TextLabel con
+        pcall(function()
+            local lbl = btn:FindFirstChildOfClass("TextLabel")
+            if lbl then
+                lbl.Size = UDim2.new(1, 0, 1, 0)
+                lbl.Position = UDim2.new(0, 0, 0, 0)
+                lbl.TextSize = math.min(13, math.max(11, itemH - 18))
+                lbl.TextXAlignment = Enum.TextXAlignment.Left
+            end
         end)
         styleTab(btn, btn == active)
         pcall(function()
@@ -694,52 +932,63 @@ local function buildLayoutInner(main)
                 active = btn
                 refresh()
                 spawnFn(function()
-                    for _ = 1, 3 do
-                        waitFn(0.1)
+                    for _ = 1, 4 do
+                        waitFn(0.08)
                         pcall(refresh)
                     end
                 end)
             end)
         end)
-    end
-
-    -- dời nội dung sang phải
-    local content
-    local bestArea = 0
-    pcall(function()
-        for _, c in ipairs(main:GetChildren()) do
-            if c ~= side and not isOurs(c) and c ~= tabsParent then
-                local w2, h2 = absSize(c)
-                local okv, vis = pcall(function() return c.Visible end)
-                if w2 * h2 > bestArea and vis ~= false and h2 > 60 then
-                    bestArea = w2 * h2
-                    content = c
-                end
-            end
-        end
-    end)
-
-    if not content and tabsParent and tabsParent ~= main then content = tabsParent end
-    if content then
         pcall(function()
-            local cx, cy = absPos(content)
-            local cw, ch = absSize(content)
-            local relX = math.max(0, cx - mainX)
-            local relCY = math.max(0, cy - mainY)
-            local info = {
-                obj = content,
-                px = relX + W + L.GAP,
-                sx = -(relX + W + L.GAP * 2),
-                py = relCY,
-                sy = -relCY - L.GAP,
-            }
-            shiftInfo[main] = info
-            content.Position = UDim2.new(0, info.px, 0, info.py)
-            content.Size = UDim2.new(1, info.sx, 1, info.sy)
+            btn.InputBegan:Connect(function(input)
+                local t = input.UserInputType
+                if t == Enum.UserInputType.MouseButton1 or t == Enum.UserInputType.Touch then
+                    active = btn
+                    spawnFn(function()
+                        waitFn(0.05)
+                        pcall(refresh)
+                    end)
+                end
+            end)
         end)
     end
 
-    -- kéo cửa sổ bằng sidebar (vì tiêu đề cũ đã ẩn)
+    -- dời các khối nội dung sang phải (mọi khối lớn, không chỉ 1)
+    local shifts = {}
+    local baseX = W + L.GAP
+    local mainX, mainY = absPos(main)
+    pcall(function()
+        for _, c in ipairs(main:GetChildren()) do
+            if c ~= side and c ~= tabsParent and not isOurs(c) and isA(c, "GuiObject") then
+                local w2, h2 = absSize(c)
+                local okv, vis = pcall(function() return c.Visible end)
+                if vis ~= false and h2 > 70 and w2 > 90 then
+                    local cx, cy = absPos(c)
+                    local relY = math.max(0, cy - mainY)
+                    local okp, pos = pcall(function() return c.Position end)
+                    if okp and pos then
+                        shifts[#shifts + 1] = {
+                            obj = c,
+                            px = baseX,
+                            sx = -(baseX + L.GAP),
+                            py = relY,
+                            sy = -(relY + L.GAP),
+                        }
+                    end
+                end
+            end
+        end
+        for _, s in ipairs(shifts) do
+            pcall(function()
+                s.obj.Position = UDim2.new(0, s.px, 0, s.py)
+                s.obj.Size = UDim2.new(1, s.sx, 1, s.sy)
+            end)
+        end
+    end)
+    shiftList[main] = shifts
+    refreshMap[main] = refresh
+
+    -- kéo cửa sổ bằng sidebar
     pcall(function()
         local dragging, startPos, startInput = false, nil, nil
         side.InputBegan:Connect(function(input)
@@ -759,19 +1008,24 @@ local function buildLayoutInner(main)
             if t == Enum.UserInputType.MouseMovement or t == Enum.UserInputType.Touch then
                 local d = input.Position - startInput
                 main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X,
-                                          startPos.Y.Scale, startPos.Y.Offset + d.Y)
+                    startPos.Y.Scale, startPos.Y.Offset + d.Y)
             end
         end)
     end)
 
     layoutDone[main] = true
+    if SKIN.DEBUG then
+        print(string.format("[NE] sidebar OK  W=%d  items=%d  shifted=%d", W, #tabs, #shifts))
+    end
 end
 
-local function buildLayout(main)
+local function buildLayout(main, tabs, tabsParent)
     suppressHook = true
-    local ok, err = pcall(buildLayoutInner, main)
+    local ok, err = pcall(buildLayoutInner, main, tabs, tabsParent)
     suppressHook = false
-    if not ok and SKIN.DEBUG then print("[NE] layout: " .. tostring(err)) end
+    if not ok then
+        print("[NE] layout error: " .. tostring(err))
+    end
 end
 
 --== ẩn mục thừa / đổi tên thương hiệu ==
@@ -1001,17 +1255,22 @@ local function scanAll()
             end
         end
     end
-    local main = findMain()
+    local main, tabs, tp = findWindow()
     if main then
-        pcall(buildLayout, main)
-        local info = shiftInfo[main]
-        if info and info.obj then
-            pcall(function()
-                if info.obj.Position.X.Offset ~= info.px then
-                    info.obj.Position = UDim2.new(0, info.px, 0, info.py)
-                    info.obj.Size = UDim2.new(1, info.sx, 1, info.sy)
-                end
-            end)
+        pcall(buildLayout, main, tabs, tp)
+        local rf = refreshMap[main]
+        if rf then pcall(rf) end
+        -- giữ nội dung đúng chỗ nếu hub tự reset vị trí
+        local shifts = shiftList[main]
+        if shifts then
+            for _, s in ipairs(shifts) do
+                pcall(function()
+                    if s.obj.Position.X.Offset ~= s.px then
+                        s.obj.Position = UDim2.new(0, s.px, 0, s.py)
+                        s.obj.Size = UDim2.new(1, s.sx, 1, s.sy)
+                    end
+                end)
+            end
         end
     end
 end
