@@ -11,6 +11,14 @@ local CONFIG = {
     -- 2) link trang lấy key (github.io hoặc host của bạn)
     WEB     = "https://giomuadongbac09.github.io/newerarobloxgetkey.github.io/getkey.html",
 
+    -- 2b) link DỰ PHÒNG để tải hub — mạng VN hay chặn raw.githubusercontent.com
+    --     Script tự thử lần lượt: HUB_URL -> các link dưới đây
+    HUB_MIRRORS = {
+        "https://cdn.jsdelivr.net/gh/giomuadongbac09/newerarobloxgetkey.github.io@main/hub.lua",
+        "https://raw.githack.com/giomuadongbac09/newerarobloxgetkey.github.io/main/hub.lua",
+        "https://gh-proxy.com/https://raw.githubusercontent.com/giomuadongbac09/newerarobloxgetkey.github.io/main/hub.lua",
+    },
+
     -- 3) địa chỉ SERVER KEY (Worker) — dán vào đây, KHÔNG có dấu / ở cuối
     KEY_API   = "https://newerakeys.tientai10909.workers.dev",
 
@@ -20,7 +28,7 @@ local CONFIG = {
     TTL       = 86400,            -- dùng khi server không trả về hạn (mặc định 24h)
     STATE     = "ne_state.txt",
     BRAND     = "NEW ERA",
-    VERSION   = "v2.0",
+    VERSION   = "v2.1",
 }
 
 --==========================================================
@@ -1661,13 +1669,26 @@ local function loadHub()
     if loading then return end
     loading = true
 
-    setStatus("Đang tải...", C.ok)
-    local src = httpGet(CONFIG.HUB_URL)
-    if not src or #src < 200 then
+    local urls = { CONFIG.HUB_URL }
+    for _, u in ipairs(CONFIG.HUB_MIRRORS or {}) do urls[#urls + 1] = u end
+
+    local src, used = nil, nil
+    for i, u in ipairs(urls) do
+        setStatus("Đang tải hub... (" .. i .. "/" .. #urls .. ")", C.ok)
+        local s = httpGet(u)
+        if s and #s > 500 then
+            src, used = s, u
+            break
+        end
+    end
+
+    if not src then
         loading = false
-        setStatus("Không tải được hub — kiểm tra mạng hoặc link HUB_URL.", C.err)
+        setStatus("Không tải được hub — mạng đang chặn GitHub. Thử lại sau hoặc dùng 4G/WiFi khác.", C.err)
+        print("[NE] hub download failed: " .. tostring(CONFIG.HUB_URL))
         return
     end
+    if SKIN.DEBUG then print("[NE] hub loaded from " .. tostring(used)) end
 
     local loader = loadstring or (getgenv and getgenv().loadstring) or load
     if typeof(loader) ~= "function" then
