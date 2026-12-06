@@ -14,10 +14,10 @@ local CONFIG = {
     -- ==== giữ nguyên ====
     GATEWAY   = "https://gtraffic.io/st",
     API_KEY   = "05175ba054c742938445c0d7e9f2a2bb",
-    TTL       = 86400,            -- key sống 24 giờ
+    TTL       = 2592000,          -- key sống 30 ngày (key không đổi nên dán lại là dùng tiếp)
     STATE     = "ne_state.txt",
     BRAND     = "NEW ERA",
-    VERSION   = "v1.0",
+    VERSION   = "v1.2",
 }
 
 --==========================================================
@@ -135,26 +135,61 @@ local function makeKey(token)
     return "NE-" .. b36(hashStr(t, 7919), 4) .. "-" .. b36(hashStr(t, 104729), 4)
 end
 
-local function newToken()
-    local seed = math.floor((os.time and os.time() or 0) + (tick and tick() * 1000 or 0)) % 2147483647
-    pcall(math.randomseed, seed)
-    local out = {}
-    for i = 1, 8 do
-        local n = math.random(1, #ALPHA)
-        out[i] = ALPHA:sub(n, n)
+-- Seed cố định theo thiết bị + tài khoản.
+-- Nhờ vậy token KHÔNG đổi khi thoát ra vào lại game (nguyên nhân lỗi "key sai").
+local function stableSeed()
+    -- Ưu tiên UserId: Roblox giữ nguyên vĩnh viễn cho 1 tài khoản
+    local ok, uid = pcall(function() return Players.LocalPlayer.UserId end)
+    if ok and uid and tonumber(uid) and tonumber(uid) > 0 then
+        return "ne|u" .. tostring(uid)
     end
-    return table.concat(out)
+    -- Không lấy được UserId mới tới HWID (một số executor trả HWID ngẫu nhiên,
+    -- nên chỉ dùng khi thật sự cần)
+    for _, fn in ipairs({ "gethwid", "get_hwid", "getdeviceid", "get_device_id" }) do
+        local f = _G[fn]
+        if typeof(f) == "function" then
+            local o, v = pcall(f)
+            if o and v and tostring(v) ~= "" then return "ne|h" .. tostring(v) end
+        end
+    end
+    local st = rawget(_G, "state")
+    if type(st) == "table" and st.token and #normToken(st.token) == 8 then
+        return "ne|t" .. normToken(st.token)
+    end
+    return "ne|x" .. tostring((os.time and math.floor(os.time() / 86400)) or 1)
+end
+
+-- Token cố định: cùng 1 máy + 1 tài khoản => luôn ra cùng 1 token => cùng 1 key
+local function newToken()
+    local tk = b36(hashStr(stableSeed(), 31337), 8)
+    -- đảm bảo đủ 8 ký tự và chỉ gồm A-Z0-9
+    tk = normToken(tk)
+    while #tk < 8 do tk = tk .. "0" end
+    return tk:sub(1, 8)
 end
 
 --==========================================================
 -- Lưu trạng thái
 --==========================================================
-local state = { token = nil, key = nil, exp = 0 }
+local state = { token = nil, key = nil, exp = 0, hist = {} }
+
+local function histAdd(tk)
+    tk = normToken(tk)
+    if #tk ~= 8 then return end
+    for _, v in ipairs(state.hist) do
+        if v == tk then return end
+    end
+    state.hist[#state.hist + 1] = tk
+    while #state.hist > 12 do table.remove(state.hist, 1) end
+end
 
 local function saveState()
     if typeof(writefile) ~= "function" then return end
     pcall(writefile, CONFIG.STATE, table.concat({
-        tostring(state.token or ""), tostring(state.exp or 0), tostring(state.key or ""),
+        tostring(state.token or ""),
+        tostring(state.exp or 0),
+        tostring(state.key or ""),
+        table.concat(state.hist, ","),
     }, "|"))
 end
 
@@ -164,18 +199,34 @@ local function readState()
     if not ok or not exists then return end
     local ok2, data = pcall(readfile, CONFIG.STATE)
     if not ok2 or type(data) ~= "string" then return end
-    local t, e, k = data:match("^([^|]*)|([^|]*)|([^|]*)$")
+    local t, e, k, h = data:match("^([^|]*)|([^|]*)|([^|]*)|(.*)$")
+    if not t then t, e, k = data:match("^([^|]*)|([^|]*)|([^|]*)$") end
     state.token = (t and t ~= "") and t or nil
     state.exp   = tonumber(e) or 0
     state.key   = (k and k ~= "") and k or nil
+    if h and h ~= "" then
+        for part in string.gmatch(h, "[^,]+") do histAdd(part) end
+    end
+    histAdd(state.token)
 end
 
 readState()
 
+local function keyMatches(input)
+    input = normKey(input)
+    if #input == 0 then return false end
+    local cur = normToken(state.token or "")
+    if #cur == 8 and input == normKey(makeKey(cur)) then return true end
+    for _, tk in ipairs(state.hist) do
+        if input == normKey(makeKey(tk)) then return true end
+    end
+    return false
+end
+
 local function keyValid()
-    if not state.token or not state.key then return false end
+    if not state.key then return false end
     if (state.exp or 0) <= (os.time and os.time() or 0) then return false end
-    return normKey(state.key) == normKey(makeKey(state.token))
+    return keyMatches(state.key)
 end
 
 --==========================================================
@@ -672,13 +723,14 @@ end
 --==========================================================
 -- Nút
 --==========================================================
+-- Token luôn là token cố định của thiết bị: vào lại game KHÔNG đổi => key cũ vẫn đúng
 local function ensureToken()
-    if not state.token or #normToken(state.token) ~= 8 then
-        state.token = newToken()
-        state.exp   = 0
-        state.key   = nil
-    end
-    return state.token
+    histAdd(state.token)
+    local tk = newToken()
+    state.token = tk
+    histAdd(tk)
+    saveState()          -- lưu ngay, không đợi nhập key thành công
+    return tk
 end
 
 local function buildLink()
@@ -707,15 +759,10 @@ local function tryEnter()
         return
     end
 
-    local expected = state.token and makeKey(state.token) or nil
-    if not expected then
-        setStatus("Chưa có link key. Bấm nút phía trên trước.", C.err)
-        keyStroke.Color = C.err
-        return
-    end
+    ensureToken()
 
-    if input ~= normKey(expected) then
-        setStatus("Key không đúng. Lấy lại key rồi thử lại.", C.err)
+    if not keyMatches(input) then
+        setStatus("Key không đúng. Bấm lấy link, làm xác minh rồi copy đúng key NE-XXXX-XXXX.", C.err)
         keyStroke.Color = C.err
         return
     end
@@ -743,9 +790,12 @@ TweenService:Create(main, TweenInfo.new(0.28, Enum.EasingStyle.Quint), {
     BackgroundTransparency = 0,
 }):Play()
 
+-- hiện sẵn link cố định (cùng 1 link mỗi lần vào, không đổi sau khi thoát game)
+pcall(function() linkBox.Text = buildLink() end)
+
 if keyValid() then
     setStatus("Key còn hiệu lực — đang vào...", C.ok)
     spawnFn(function() waitFn(0.6); loadHub() end)
-elseif state.token then
-    setStatus("Đã có link cũ — bấm nút để lấy lại, hoặc dán key.", C.dim)
+else
+    setStatus("Link + key của bạn cố định theo máy: thoát ra vào lại cứ dán key cũ là vào được.", C.dim)
 end
