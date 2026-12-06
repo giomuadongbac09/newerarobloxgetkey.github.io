@@ -8,7 +8,7 @@
 <title>NEW ERA — Lấy Key</title>
 <!--
   ============================================================
-  NEW ERA — trang lấy key (1 file duy nhất, không cần server)
+  NEW ERA — trang lấy key (gọi server key của bạn)
   ------------------------------------------------------------
   CÁCH UP LÊN GITHUB:
   1. Tạo repo mới (public) — ví dụ tên: newera
@@ -19,8 +19,9 @@
      https://TEN_GITHUB.github.io/newera/getkey.html
   5. Dán link đó vào WEB (file new-era.lua), nhớ giữ dạng ?t=... khi ghép link
   ------------------------------------------------------------
-  File này KHÔNG chứa key bí mật gì — key sinh ra từ mã phiên (?t=)
-  do script tạo, cùng thuật toán. Up public thoải mái.
+  File này KHÔNG chứa key bí mật gì — key do server sinh và trả về.
+  Trước khi up: sửa API_BASE trong phần JS bên dưới thành địa chỉ Worker của bạn.
+  Key tự hết hạn sau 24h, chủ shop thu hồi được ở trang /admin.
   ============================================================
 -->
 <style>
@@ -113,7 +114,7 @@
 
     <div id="keyzone" style="display:none">
       <div class="keybox" id="key">NE-XXXX-XXXX</div>
-      <div class="meta" id="meta">key cố định theo máy — vào lại game vẫn dùng key này</div>
+      <div class="meta" id="meta">hiệu lực 24 giờ</div>
       <button class="btn" id="copy">📋&nbsp; COPY KEY</button>
     </div>
 
@@ -130,35 +131,25 @@
 (function () {
   "use strict";
 
-  /* ---- thuật toán sinh key: khớp chính xác với file lua ---- */
-  var P = 4294967291;
-  var CH = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+  /* ============================================================
+     SỬA 1 DÒNG DUY NHẤT: địa chỉ server key (Worker) của bạn
+     Ví dụ: var API_BASE = "https://newera-key.abcxyz.workers.dev";
+     ============================================================ */
+  var API_BASE = "https://newerakeys.tientai10909.workers.dev";
 
-  function hashStr(s, seed) {
-    var h = seed % P;
-    for (var i = 0; i < s.length; i++) h = (h * 131 + s.charCodeAt(i)) % P;
-    return h;
-  }
-  function b36(n, len) {
-    var o = "";
-    for (var i = 0; i < len; i++) { var d = n % 36; o = CH[d] + o; n = Math.floor(n / 36); }
-    return o;
-  }
-  function makeKey(t) {
-    return "NE-" + b36(hashStr(t, 7919), 4) + "-" + b36(hashStr(t, 104729), 4);
-  }
-  function norm(s) { return (s || "").toUpperCase().replace(/[^A-Z0-9]/g, ""); }
+  var head   = document.getElementById("head");
+  var desc   = document.getElementById("desc");
+  var body   = document.getElementById("body");
+  var note   = document.getElementById("note");
+  var keyzone= document.getElementById("keyzone");
+  var keyEl  = document.getElementById("key");
+  var metaEl = document.getElementById("meta");
+  var toast  = document.getElementById("toast");
+  var copyBtn= document.getElementById("copy");
 
-  var qs = new URLSearchParams(location.search);
-  var token = norm(qs.get("t") || "");
-
-  var head = document.getElementById("head");
-  var desc = document.getElementById("desc");
-  var body = document.getElementById("body");
-  var note = document.getElementById("note");
-  var keyzone = document.getElementById("keyzone");
-  var keyEl = document.getElementById("key");
-  var toast = document.getElementById("toast");
+  var token = (new URLSearchParams(location.search).get("t") || "")
+              .toUpperCase().replace(/[^A-Z0-9]/g, "");
+  var curKey = "", expAt = 0, timer = null;
 
   function showToast(msg) {
     toast.textContent = msg;
@@ -166,7 +157,56 @@
     setTimeout(function () { toast.classList.remove("show"); }, 1800);
   }
 
-  if (token.length !== 8) {
+  function fmtLeft(sec) {
+    if (sec <= 0) return "đã hết hạn";
+    var h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+    if (h > 0) return "còn " + h + "h" + (m < 10 ? "0" : "") + m + "m";
+    if (m > 0) return "còn " + m + "m" + (s < 10 ? "0" : "") + s + "s";
+    return "còn " + s + "s";
+  }
+
+  function tick() {
+    if (!expAt) return;
+    var left = Math.floor(expAt - Date.now() / 1000);
+    if (left <= 0) {
+      metaEl.textContent = "key đã hết hạn — bấm nút bên dưới lấy key mới";
+      metaEl.className = "meta err";
+      copyBtn.disabled = true;
+      clearInterval(timer);
+      return;
+    }
+    metaEl.textContent = "key có hạn — " + fmtLeft(left) + " (hết hạn là phải lấy lại)";
+  }
+
+  function api(path) {
+    return new Promise(function (resolve, reject) {
+      if (!API_BASE) return reject({ reason: "no_api" });
+      var url = API_BASE.replace(/\/+$/, "") + path;
+      var done = false;
+      var to = setTimeout(function () {
+        if (!done) { done = true; reject({ reason: "timeout" }); }
+      }, 15000);
+      fetch(url, { cache: "no-store" })
+        .then(function (r) { return r.json().catch(function () { return {}; }); })
+        .then(function (d) { if (!done) { done = true; clearTimeout(to); resolve(d); } })
+        .catch(function (e) { if (!done) { done = true; clearTimeout(to); reject({ reason: "network", err: e }); } });
+    });
+  }
+
+  function errText(r) {
+    switch (r && r.reason) {
+      case "no_api":     return "Trang chưa được cấu hình server. Chủ shop cần điền API_BASE trong getkey.html.";
+      case "timeout":    return "Server không phản hồi. Thử lại sau ít phút.";
+      case "network":    return "Không kết nối được server. Kiểm tra mạng rồi tải lại trang.";
+      case "bad_token":  return "Mã phiên không hợp lệ. Hãy mở lại link từ script.";
+      case "rate_limit": return "Bạn thao tác quá nhanh. Đợi vài phút rồi thử lại.";
+      case "full":       return "Hệ thống đang quá tải key. Thử lại sau.";
+      case "expired":    return "Key đã hết hạn.";
+      default:           return "Có lỗi từ server. Thử lại sau ít phút.";
+    }
+  }
+
+  function needSession() {
     head.textContent = "Thiếu mã phiên";
     head.className = "err";
     desc.textContent = "Trang này chỉ mở được từ script. Làm đúng thứ tự:";
@@ -177,23 +217,64 @@
       "<li>Dán link vào trình duyệt và làm bước xác minh</li>" +
       "<li>Xác minh xong tự quay về đây và hiện key</li>" +
       "</ul>";
-    note.innerHTML =
-      '<span class="warn">Mở thẳng trang này sẽ không có key.</span> Hãy bắt đầu từ script.';
-    return;
+    note.innerHTML = '<span class="warn">Mở thẳng trang này sẽ không có key.</span> Hãy bắt đầu từ script.';
   }
 
-  var key = makeKey(token);
-  keyEl.textContent = key;
-  keyzone.style.display = "block";
-  head.textContent = "Key của bạn đã sẵn sàng";
-  desc.textContent = "Copy key bên dưới, dán vào ô KEY trong script rồi bấm VÀO.";
+  function showKey(key, exp) {
+    curKey = key; expAt = exp || 0;
+    keyEl.textContent = key;
+    keyzone.style.display = "block";
+    copyBtn.disabled = false;
+    copyBtn.textContent = "📋  COPY KEY";
+    copyBtn.style.background = "";
+    head.textContent = "Key của bạn đã sẵn sàng";
+    head.className = "ok";
+    desc.textContent = "Copy key, dán vào ô KEY trong script rồi bấm VÀO.";
+    body.innerHTML =
+      '<button class="btn ghost" id="again">🔄&nbsp; LẤY LẠI KEY</button>' +
+      '<button class="btn ghost" id="back">↩&nbsp; Quay lại script</button>';
+    note.innerHTML =
+      'Key gắn với tài khoản Roblox của bạn và <b>tự hết hạn sau 24 giờ</b>. ' +
+      'Hết hạn chỉ cần quay lại trang này lấy key mới. <b>Đừng share key</b> — chủ shop thu hồi được bất cứ lúc nào.';
+    clearInterval(timer);
+    tick();
+    timer = setInterval(tick, 1000);
 
-  body.innerHTML =
-    '<button class="btn ghost" id="back">↩&nbsp; Quay lại script</button>';
-  note.innerHTML =
-    'Key gắn cố định với tài khoản Roblox của bạn — <b>không hết hạn</b>. Lưu lại, lần sau dán đúng key này là vào.';
+    document.getElementById("again").addEventListener("click", function () {
+      load(true);
+    });
+    document.getElementById("back").addEventListener("click", function () {
+      if (history.length > 1) history.back(); else location.href = "./";
+    });
+  }
 
-  document.getElementById("copy").addEventListener("click", function () {
+  function load(forceNew) {
+    head.textContent = "Đang cấp key...";
+    head.className = "";
+    desc.textContent = "Vui lòng đợi trong giây lát.";
+    keyzone.style.display = "none";
+    body.innerHTML = "";
+    note.textContent = "";
+
+    api("/api/issue?t=" + encodeURIComponent(token) + (forceNew ? "&force=1" : ""))
+      .then(function (d) {
+        if (d && d.ok && d.key) return showKey(d.key, d.exp);
+        fail(d);
+      })
+      .catch(fail);
+  }
+
+  function fail(r) {
+    head.textContent = "Chưa lấy được key";
+    head.className = "err";
+    desc.textContent = errText(r);
+    body.innerHTML = '<button class="btn" id="retry">🔄&nbsp; THỬ LẠI</button>';
+    document.getElementById("retry").addEventListener("click", function () { load(true); });
+    note.innerHTML = 'Nếu vẫn lỗi, chụp màn hình này gửi chủ shop.';
+  }
+
+  copyBtn.addEventListener("click", function () {
+    if (!curKey) return;
     var btn = this;
     function done() {
       btn.textContent = "✅  ĐÃ COPY — DÁN VÀO SCRIPT";
@@ -204,14 +285,9 @@
         btn.style.background = "";
       }, 2600);
     }
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(key).then(done, fallback);
-    } else {
-      fallback();
-    }
     function fallback() {
       var ta = document.createElement("textarea");
-      ta.value = key;
+      ta.value = curKey;
       ta.style.position = "fixed";
       ta.style.opacity = "0";
       document.body.appendChild(ta);
@@ -219,13 +295,15 @@
       try { document.execCommand("copy"); done(); } catch (e) {}
       document.body.removeChild(ta);
     }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(curKey).then(done, fallback);
+    } else fallback();
   });
 
-  var back = document.getElementById("back");
-  if (back) back.addEventListener("click", function () {
-    if (history.length > 1) history.back(); else location.href = "./";
-  });
+  if (token.length !== 8) needSession();
+  else load(false);
 })();
 </script>
+
 </body>
 </html>
