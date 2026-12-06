@@ -9,7 +9,7 @@ local CONFIG = {
     -- 1) link RAW của file hub (raw.githubusercontent.com/...)
     HUB_URL = "https://raw.githubusercontent.com/giomuadongbac09/newerarobloxgetkey.github.io/main/hub.lua",
     -- 2) link trang lấy key (github.io hoặc host của bạn)
-    WEB     = "https://giomuadongbac09.github.io/newerarobloxgetkey.github.io/getkey.html",
+    WEB     = "https://giomuadongbac09.github.io/newerarobloxgetkey.github.io/getkey2.html",
 
     -- 2b) link DỰ PHÒNG để tải hub — mạng VN hay chặn raw.githubusercontent.com
     --     Script tự thử lần lượt: HUB_URL -> các link dưới đây
